@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Portafolio de Keisy Shaiel López Coronel | Administración e Innovación</title>
+
+    <!-- Carga de Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Incluimos Lucide Icons -->
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.js"></script>
+    <!-- Librería para el Gráfico Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Librería para Captura de Pantalla (JPG) html2canvas -->
+    <script src="https://cdn.jsdelivr.net/npm/html2canvas"></script>
+    <!-- LIBRERÍA DE CONFETI -->
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+    
+    <!-- FIREBASE IMPORTS (MANDATORY) -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, getDoc, addDoc, setDoc, updateDoc, deleteDoc, onSnapshot, collection, query, where, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Global variables MUST be used
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // Initialize Firebase
+        window.app = initializeApp(firebaseConfig);
+        window.db = getFirestore(window.app);
+        window.auth = getAuth(window.app);
+
+        // Set the log level for debugging
+        setLogLevel('debug');
+
+        // Global variables for the app to use
+        window.tasksCollectionRef = null;
+        window.userId = null;
+        window.isAuthReady = false;
+
+        // 1. Authentication and Initialization
+        onAuthStateChanged(window.auth, async (user) => {
+            if (user) {
+                window.userId = user.uid;
+            } else {
+                // If the token is available, sign in. Otherwise, sign in anonymously.
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(window.auth, initialAuthToken);
+                        window.userId = window.auth.currentUser.uid;
+                    } else {
+                        const anonUser = await signInAnonymously(window.auth);
+                        window.userId = anonUser.user.uid;
+                    }
+                } catch (error) {
+                    console.error("Firebase Sign-in Failed:", error);
+                    window.userId = null; // Ensure userId is null on critical failure
+                }
+            }
+
+            // Once the user ID is established (auth success or anonymous), set the collection path.
+            if (window.userId) {
+                 // Use the user's private collection path
+                const collectionPath = `artifacts/${appId}/users/${window.userId}/tasks`;
+                window.tasksCollectionRef = collection(window.db, collectionPath);
+                
+                // Set auth ready state and trigger task fetching
+                window.isAuthReady = true;
+                window.displayUserId(); // Display the user ID on the UI
+                window.fetchTasks(); // Load data after auth is ready
+            } else {
+                window.isAuthReady = true; // Still ready, but without a user ID
+                window.displayStatus("Error de Autenticación. No se pudieron cargar las tareas.", true);
+            }
+        });
+
+        // Expose Firebase functions globally for the to-do app to use (for ease of single-file implementation)
+        window.doc = doc;
+        window.addDoc = addDoc;
+        window.updateDoc = updateDoc;
+        window.deleteDoc = deleteDoc;
+        window.onSnapshot = onSnapshot;
+        window.query = query;
+        window.serverTimestamp = serverTimestamp;
+
+    </script>
+
+    <style>
+        /* Importar Fuente Inter */
+        @import url('https://fonts.googleapis.com/css?family=Inter:wght@400;600;800&display=swap');
+        /* Importar Fuentes para la App de Tareas */
+        @import url('https://fonts.googleapis.com/css?family=Pacifico&family=Great+Vibes&display=swap');
+
+
+        /* PALETA DE COLORES (Pastel Femenino - Azul Claro + Rosa) */
+        :root {
+            --bg-light-cream: #FDFDFD;
+            --container-soft-gray: #F5F5F7;
+            --pastel-accent-pink: #FF8B94;
+            --pastel-accent-blue: #A9DEF9;
+            --text-dark: #333333;
+            --text-soft: #666666;
+
+            /* Colores específicos para la matriz FODA */
+            --foda-f: #FFC0CB; /* Rosa claro para Fortalezas */
+            --foda-o: #A9DEF9; /* Azul claro para Oportunidades */
+            --foda-d: #FFD700; /* Dorado suave para Debilidades */
+            --foda-a: #B0C4DE; /* Azul grisáceo suave para Amenazas */
+
+            /* Colores para el gráfico Chart.js (consistente con el tema pastel) */
+            --chart-f: #FF8B94;
+            --chart-o: #A9DEF9;
+            --chart-d: #FFD700;
+            --chart-a: #B0C4DE;
+
+            /* Colores específicos para la ToDo App */
+            --todo-bg-color: #f0f9ff; /* Pastel Azul Muy Claro */
+            --todo-card-bg: #ffffff;
+            --todo-high-priority: #fca5a5; /* Pastel Rojo */
+            --todo-medium-priority: #ffdd8d; /* Pastel Amarillo */
+            --todo-low-priority: #9ed9cc; /* Pastel Verde */
+        }
+
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: var(--bg-light-cream);
+            color: var(--text-dark);
+            min-height: 100vh;
+        }
+
+        /* 1. ESTRUCTURA PRINCIPAL */
+        .page-container {
+            display: flex;
+            flex-direction: column;
+            min-height: 100vh;
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 1.5rem;
+        }
+
+        .content-area {
+            display: flex;
+            flex-direction: column;
+            margin-top: 1.5rem;
+            gap: 2rem;
+        }
+
+        /* 2. HEADER RESTAURADO PARA ALINEACIÓN CENTRAL */
+        .header-content {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center; /* RESTAURADO: Alineación al centro */
+            padding: 1.5rem 0;
+            border-bottom: 2px solid var(--container-soft-gray);
+        }
+
+        .header-title-wrapper {
+            width: 100%;
+            text-align: center; /* RESTAURADO: Texto al centro */
+            margin-bottom: 0.5rem;
+        }
+
+        .main-menu {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center; /* RESTAURADO: Menú al centro */
+            align-items: center;
+            gap: 0.75rem;
+            margin-top: 1rem;
+        }
+
+        /* 3. TRANSICIÓN DE SECCIONES */
+        .content-section {
+            opacity: 0;
+            transition: opacity 0.5s ease-in-out;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            overflow-y: auto;
+            padding: 2rem;
+            border-radius: 2rem;
+            background-color: var(--container-soft-gray);
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1);
+        }
+
+        .content-section.active {
+            opacity: 1;
+            pointer-events: auto;
+            position: relative;
+        }
+
+        .main-content-wrapper {
+            position: relative;
+            min-height: 500px;
+            flex-grow: 1;
+        }
+
+        /* 4. ESTILOS ESPECÍFICOS Y UTILIDAD */
+        .nav-button {
+            transition: all 0.2s;
+            cursor: pointer;
+            padding: 0.5rem 1rem;
+            border-radius: 9999px;
+            text-decoration: none;
+            color: var(--text-soft);
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .nav-button.active, .nav-button:hover {
+            color: var(--text-dark);
+            background-color: var(--pastel-accent-pink);
+            box-shadow: 0 4px 15px 2px rgba(255, 139, 148, 0.6);
+        }
+
+        /* Estilos del Componente de Perfil Destacado (RESTAURADO: Alineado al centro) */
+        .profile-hero {
+            background: linear-gradient(135deg, var(--pastel-accent-blue) 0%, #E3F8FF 100%);
+            color: var(--text-dark);
+            padding: 2.5rem;
+            border-radius: 2rem;
+            box-shadow: 0 10px 25px rgba(169, 222, 249, 0.5);
+            margin-bottom: 2rem;
+        }
+
+        /* Ajuste de texto dentro del Hero para centrar */
+        .profile-hero-content {
+            display: flex;
+            flex-direction: column;
+            align-items: center; /* RESTAURADO: Alineación al centro */
+            text-align: center; /* RESTAURADO: Texto al centro */
+        }
+
+        .skill-card {
+            background-color: white;
+            padding: 1.5rem;
+            border-radius: 1rem;
+            box-shadow: 0 4px 8px rgba(0,0,0,0.08);
+            transition: transform 0.3s, box-shadow 0.3s;
+        }
+
+        .skill-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 8px 16px rgba(0,0,0,0.15);
+        }
+
+        .foda-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 1.5rem;
+        }
+
+        #foda-chart-container {
+            background-color: white;
+            padding: 1.5rem;
+            border-radius: 1rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.05);
+            margin-top: 2rem;
+            height: 400px; /* Altura fija para el gráfico */
+        }
+
+        /* ESTILOS DE LA TO-DO APP */
+        .todo-container {
+            max-width: 600px;
+            margin: 0 auto;
+            background-color: var(--todo-card-bg);
+            border-radius: 1rem;
+            padding: 2rem;
+            box-shadow: 0 10px 20px rgba(0, 0, 0, 0.1);
+            border: 1px solid #e0f2fe;
+        }
+
+        .title-font {
+            font-family: 'Pacifico', cursive; /* Fuente para el título */
+        }
+
+        .subtitle-font {
+            font-family: 'Great Vibes', cursive; /* Fuente para el subtítulo */
+            font-size: 1.25rem;
+            color: var(--pastel-accent-pink);
+        }
+
+        /* Colores Pastel para los bordes de prioridad */
+        .priority-high { border-left: 6px solid var(--todo-high-priority); }
+        .priority-medium { border-left: 6px solid var(--todo-medium-priority); }
+        .priority-low { border-left: 6px solid var(--todo-low-priority); }
+
+        .task-list-item {
+            transition: all 0.3s ease;
+            cursor: pointer;
+            user-select: none;
+            background-color: #f7f7f7;
+        }
+        .task-list-item:hover {
+            background-color: #ededed;
+        }
+
+        .task-completed .task-text {
+            text-decoration: line-through;
+            color: #9ca3af; /* gray-400 */
+        }
+
+        /* Estilo para el botón de Añadir */
+        #add-task-btn {
+            transition: background-color 0.2s, transform 0.2s;
+        }
+        #add-task-btn:hover {
+            transform: scale(1.05);
+        }
+
+        /* ESTILOS DEL MODAL (custom alert) */
+        .custom-modal {
+            position: fixed;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            z-index: 1000;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+            transition: opacity 0.3s, transform 0.3s;
+            max-width: 350px;
+            text-align: center;
+        }
+        .custom-modal.success {
+            background-color: #d1fae5; /* green-100 */
+            color: #065f46; /* green-800 */
+            border: 1px solid #a7f3d0; /* green-200 */
+        }
+        .custom-modal.error {
+            background-color: #fee2e2; /* red-100 */
+            color: #991b1b; /* red-800 */
+            border: 1px solid #fecaca; /* red-200 */
+        }
+        .custom-modal.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+
+        /* RESPONSIVIDAD ADICIONAL */
+        @media (max-width: 768px) {
+            .main-menu {
+                justify-content: center;
+                margin-top: 1rem;
+            }
+            .header-content {
+                align-items: center;
+            }
+            .foda-grid {
+                grid-template-columns: 1fr;
+            }
+            .content-section {
+                padding: 1.5rem;
+            }
+            .nav-button {
+                padding: 0.4rem 0.8rem;
+                font-size: 0.875rem; /* sm */
+            }
+        }
+    </style>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary': 'var(--pastel-accent-pink)',
+                        'bg-light-cream': 'var(--bg-light-cream)',
+                        'container-soft-gray': 'var(--container-soft-gray)',
+                        'rb-accent': 'var(--pastel-accent-pink)',
+                        'rb-accent-blue': 'var(--pastel-accent-blue)',
+                        'text-dark': 'var(--text-dark)',
+                        'text-soft': 'var(--text-soft)',
+                    }
+                }
+            }
+        }
+
+        /* FUNCIONES DE CONFETI */
+        const launchConfetti = (e) => {
+            const x = e.clientX / window.innerWidth;
+            const y = e.clientY / window.innerHeight;
+
+            confetti({
+                particleCount: 80,
+                spread: 70,
+                origin: { x: x, y: y},
+                colors: [
+                    '#FF8B94',
+                    '#A9DEF9',
+                    '#FFD700',
+                    '#FDFDFD'
+                ],
+                disableForCanvas: true
+            });
+        };
+
+        /* FUNCIONES DE NAVEGACIÓN Y FODA */
+        const switchSection = (targetId) => {
+            const wrapper = document.querySelector('.main-content-wrapper');
+            if (!wrapper) return;
+
+            const currentActive = document.querySelector('.content-section.active');
+            const targetSection = document.getElementById(targetId);
+
+            if (currentActive === targetSection) return;
+
+            // 1. Ocultar la sección activa actual
+            if (currentActive) {
+                currentActive.classList.remove('active');
+            }
+
+            // 2. Transición y mostrar la nueva sección
+            setTimeout(() => {
+                if (targetSection) {
+                    targetSection.classList.add('active');
+                    // Ajustar la altura del contenedor principal para evitar saltos de layout
+                    wrapper.style.height = targetSection.offsetHeight + 'px';
+
+                    // Asegurarse de cargar el gráfico o tareas solo si es la sección FODA o TO-DO
+                    if (targetId === 'foda-tool') {
+                        generateFODAGraph();
+                    } else if (targetId === 'todo-app' && window.isAuthReady) {
+                        window.fetchTasks();
+                    }
+                }
+            }, currentActive ? 500 : 0); // 500ms de retraso si hay una sección activa para la transición
+
+            // 3. Actualizar botones de navegación
+            document.querySelectorAll('.nav-button').forEach(button => {
+                button.classList.remove('active');
+            });
+            document.querySelector(`.nav-button[href="#${targetId}"]`)?.classList.add('active');
+        };
+
+        // --- LÓGICA DE FODA ---
+
+        // Datos iniciales de FODA
+        let fodaData = {
+            fortalezas: ["Uso avanzado de Excel", "Experta en mercadotecnia digital", "Gestión eficaz de proyectos"],
+            debilidades: ["Falta de experiencia en dirección de grandes equipos", "Necesidad de actualización en software ERP", "Limitado dominio de un tercer idioma"],
+            oportunidades: ["Expansión del comercio electrónico", "Alta demanda de analistas de BI", "Mercados emergentes en Latinoamérica"],
+            amenazas: ["Competencia de nuevos egresados", "Cambios rápidos en algoritmos de publicidad", "Recesión económica global"]
+        };
+
+        let fodaChartInstance = null;
+
+        const renderFODA = () => {
+            const generateList = (category) => {
+                const categoryColor = getComputedStyle(document.documentElement).getPropertyValue(`--foda-${category.charAt(0)}`).trim();
+                return fodaData[category].map((item, index) => `
+                    <li class="flex justify-between items-center bg-white p-2 mb-1 rounded-md text-sm shadow-sm border-l-4" style="border-left-color: ${categoryColor};">
+                        ${item}
+                        <button onclick="removeItem('${category}', ${index})" class="text-gray-500 hover:text-red-500 transition" aria-label="Eliminar ${item}">
+                            <i data-lucide="x" class="w-4 h-4"></i>
+                        </button>
+                    </li>
+                `).join('');
+            };
+
+            document.getElementById('foda-fortalezas-list').innerHTML = generateList('fortalezas');
+            document.getElementById('foda-debilidades-list').innerHTML = generateList('debilidades');
+            document.getElementById('foda-oportunidades-list').innerHTML = generateList('oportunidades');
+            document.getElementById('foda-amenazas-list').innerHTML = generateList('amenazas');
+            lucide.createIcons(); // Vuelve a renderizar los íconos de lucide
+            generateFODAGraph(); // Regenerar el gráfico con los nuevos datos
+        };
+
+        const addItem = (category) => {
+            const inputElement = document.getElementById(`foda-input-${category}`);
+            const value = inputElement.value.trim();
+
+            if (value && fodaData[category]) {
+                fodaData[category].push(value);
+                inputElement.value = "";
+                renderFODA();
+            }
+        };
+
+        const removeItem = (category, index) => {
+            if (fodaData[category] && index !== -1) {
+                fodaData[category].splice(index, 1);
+                renderFODA();
+            }
+        };
+
+        const generateFODAGraph = () => {
+            const ctx = document.getElementById('foda-chart')?.getContext('2d');
+            if (!ctx) return;
+
+            const data = {
+                labels: ['Fortalezas', 'Oportunidades', 'Debilidades', 'Amenazas'],
+                datasets: [{
+                    label: 'Número de Elementos',
+                    data: [
+                        fodaData.fortalezas.length,
+                        fodaData.oportunidades.length,
+                        fodaData.debilidades.length,
+                        fodaData.amenazas.length
+                    ],
+                    backgroundColor: [
+                        getComputedStyle(document.documentElement).getPropertyValue('--chart-f'),
+                        getComputedStyle(document.documentElement).getPropertyValue('--chart-o'),
+                        getComputedStyle(document.documentElement).getPropertyValue('--chart-d'),
+                        getComputedStyle(document.documentElement).getPropertyValue('--chart-a')
+                    ],
+                    borderColor: [
+                        getComputedStyle(document.documentElement).getPropertyValue('--pastel-accent-pink'),
+                        getComputedStyle(document.documentElement).getPropertyValue('--pastel-accent-blue'),
+                        '#FFD700',
+                        '#B0C4DE'
+                    ],
+                    borderWidth: 1
+                }]
+            };
+
+            if (fodaChartInstance) {
+                fodaChartInstance.destroy();
+            }
+
+            fodaChartInstance = new Chart(ctx, {
+                type: 'bar',
+                data: data,
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: {
+                            display: false
+                        },
+                        title: {
+                            display: true,
+                            text: 'Análisis FODA: Resumen Cuantitativo',
+                            font: {
+                                size: 18,
+                                family: 'Inter',
+                                weight: 'bold'
+                            },
+                            color: getComputedStyle(document.documentElement).getPropertyValue('--text-dark')
+                        }
+                    },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Cantidad',
+                                color: getComputedStyle(document.documentElement).getPropertyValue('--text-soft')
+                            },
+                            ticks: {
+                                color: getComputedStyle(document.documentElement).getPropertyValue('--text-soft'),
+                                precision: 0
+                            }
+                        },
+                        x: {
+                            ticks: {
+                                color: getComputedStyle(document.documentElement).getPropertyValue('--text-dark')
+                            }
+                        }
+                    }
+                }
+            });
+        };
+
+        const downloadFODAGraph = () => {
+            const chartContainer = document.getElementById('foda-chart-container');
+
+            html2canvas(chartContainer, {
+                scale: 2,
+                backgroundColor: null // Fondo transparente
+            }).then(canvas => {
+                const img = canvas.toDataURL('image/jpeg', 0.9);
+                const link = document.createElement('a');
+                link.download = 'analisis_foda_keisy_shaiel.jpg';
+                link.href = img;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            });
+        };
+
+
+        // --- LÓGICA DE LA TO-DO APP ---
+
+        // 1. Mostrar estado (Modal customizado)
+        window.displayStatus = (message, isError = false) => {
+            const modal = document.getElementById('status-modal');
+            const messageEl = document.getElementById('status-message');
+            
+            modal.classList.remove('success', 'error', 'hidden');
+            modal.classList.add(isError ? 'error' : 'success');
+            messageEl.textContent = message;
+            
+            // Show the modal
+            modal.classList.remove('hidden');
+            
+            // Hide after 3 seconds
+            setTimeout(() => {
+                modal.classList.add('hidden');
+            }, 3000);
+        };
+
+        // 2. Renderizado de Tareas
+        window.renderTasks = (tasks) => {
+            const listContainer = document.getElementById('tasks-list');
+            const pendingCountEl = document.getElementById('pending-count');
+            
+            // Sort tasks: pending first, then by priority (High, Medium, Low), then by timestamp
+            const sortedTasks = tasks.sort((a, b) => {
+                // Pending tasks first
+                if (a.completed !== b.completed) {
+                    return a.completed ? 1 : -1; // completed=true goes last (1), completed=false goes first (-1)
+                }
+
+                // Priority mapping: High (3), Medium (2), Low (1)
+                const priorityOrder = { 'high': 3, 'medium': 2, 'low': 1 };
+                const priorityA = priorityOrder[a.priority.toLowerCase()] || 0;
+                const priorityB = priorityOrder[b.priority.toLowerCase()] || 0;
+                
+                if (priorityA !== priorityB) {
+                    return priorityB - priorityA; // Higher priority (3) comes first
+                }
+
+                // Finally, sort by creation date (latest first)
+                // Note: Firestore Timestamps need to be converted to Date objects for comparison
+                const timeA = a.createdAt?.toDate ? a.createdAt.toDate().getTime() : 0;
+                const timeB = b.createdAt?.toDate ? b.createdAt.toDate().getTime() : 0;
+                
+                return timeB - timeA; // Latest task first
+            });
+
+            listContainer.innerHTML = sortedTasks.map(task => {
+                const completedClass = task.completed ? 'task-completed bg-gray-100' : 'bg-white';
+                const priorityClass = `priority-${task.priority.toLowerCase()}`;
+                
+                // Set the correct icon and text for the toggle button
+                const toggleIcon = task.completed ? 'rotate-ccw' : 'check';
+                const toggleAriaLabel = task.completed ? 'Marcar como pendiente' : 'Completar tarea';
+                const toggleText = task.completed ? 'Pendiente' : 'Completar';
+
+                return `
+                    <li class="task-list-item flex items-center justify-between p-4 rounded-lg shadow-sm mb-3 ${completedClass} ${priorityClass}" id="task-${task.id}">
+                        <div class="flex items-center space-x-4 flex-grow" onclick="toggleTask('${task.id}', ${!task.completed})">
+                            <i data-lucide="circle" class="w-5 h-5 text-gray-400 ${task.completed ? 'hidden' : 'inline-block'}"></i>
+                            <i data-lucide="check-circle" class="w-5 h-5 text-rb-accent ${task.completed ? 'inline-block' : 'hidden'}"></i>
+                            <span class="task-text text-text-dark flex-grow font-medium">${task.text}</span>
+                        </div>
+
+                        <div class="flex items-center space-x-2 flex-shrink-0">
+                            <!-- Botón de Toggle -->
+                            <button onclick="toggleTask('${task.id}', ${!task.completed})" class="text-xs font-semibold py-1 px-3 rounded-full transition ${task.completed ? 'bg-gray-300 text-gray-700 hover:bg-gray-400' : 'bg-rb-accent-blue text-white hover:bg-blue-400'}" aria-label="${toggleAriaLabel}">
+                                <i data-lucide="${toggleIcon}" class="w-4 h-4 inline-block mr-1"></i>
+                                ${toggleText}
+                            </button>
+
+                            <!-- Botón de Eliminar -->
+                            <button onclick="deleteTask('${task.id}')" class="text-red-500 p-2 rounded-full hover:bg-red-100 transition" aria-label="Eliminar tarea">
+                                <i data-lucide="trash-2" class="w-4 h-4"></i>
+                            </button>
+                        </div>
+                    </li>
+                `;
+            }).join('');
+            
+            const pendingCount = tasks.filter(t => !t.completed).length;
+            pendingCountEl.textContent = pendingCount;
+            
+            // Re-render Lucide icons inside the task list
+            lucide.createIcons();
+        };
+
+        // 3. Lectura de Tareas (Real-time listener)
+        window.fetchTasks = () => {
+             // Ensure Firebase is initialized and authenticated
+            if (!window.isAuthReady || !window.tasksCollectionRef) {
+                // If not ready, display a temporary message and wait for onAuthStateChanged to trigger fetchTasks()
+                document.getElementById('tasks-list').innerHTML = `<li class="p-4 text-center text-text-soft">Cargando tareas... (ID de Usuario: ${window.userId || 'Anonimo'}).</li>`;
+                return;
+            }
+
+            // Create a query to listen to changes in the tasks collection
+            const q = window.query(window.tasksCollectionRef);
+
+            // Set up a real-time listener
+            window.onSnapshot(q, (snapshot) => {
+                const tasks = snapshot.docs.map(doc => ({
+                    id: doc.id,
+                    ...doc.data()
+                }));
+                window.renderTasks(tasks);
+                // Ensure the section wrapper height is adjusted after loading tasks
+                 const targetSection = document.getElementById('todo-app');
+                 const wrapper = document.querySelector('.main-content-wrapper');
+                 if (targetSection && wrapper && document.querySelector('.content-section.active') === targetSection) {
+                     wrapper.style.height = targetSection.offsetHeight + 'px';
+                 }
+            }, (error) => {
+                console.error("Error al escuchar tareas: ", error);
+                window.displayStatus("Error al cargar la base de datos.", true);
+            });
+        };
+
+        // 4. Creación de Tarea
+        window.addTask = async () => {
+            const taskInput = document.getElementById('new-task-text');
+            const prioritySelect = document.getElementById('new-task-priority');
+            const text = taskInput.value.trim();
+            const priority = prioritySelect.value;
+            
+            if (!text) {
+                window.displayStatus("Por favor, ingresa una descripción para la tarea.", true);
+                return;
+            }
+            
+            if (!window.tasksCollectionRef) {
+                window.displayStatus("Base de datos no disponible. Intenta de nuevo.", true);
+                return;
+            }
+
+            try {
+                const newTask = {
+                    text: text,
+                    priority: priority,
+                    completed: false,
+                    createdAt: window.serverTimestamp(),
+                    userId: window.userId // Store the user ID for security/reference
+                };
+
+                await window.addDoc(window.tasksCollectionRef, newTask);
+                
+                taskInput.value = ''; // Clear input
+                window.displayStatus("Tarea agregada exitosamente.");
+            } catch (error) {
+                console.error("Error al añadir tarea:", error);
+                window.displayStatus("Error al guardar la tarea en la base de datos.", true);
+            }
+        };
+
+        // 5. Actualización de Tarea (Toggle Completed)
+        window.toggleTask = async (taskId, completed) => {
+            if (!window.tasksCollectionRef) return;
+
+            try {
+                const taskDocRef = window.doc(window.db, `artifacts/${appId}/users/${window.userId}/tasks`, taskId);
+                await window.updateDoc(taskDocRef, {
+                    completed: completed
+                });
+                window.displayStatus(completed ? "Tarea completada. ¡Bien hecho!" : "Tarea marcada como pendiente.");
+            } catch (error) {
+                console.error("Error al actualizar tarea:", error);
+                window.displayStatus("Error al actualizar el estado de la tarea.", true);
+            }
+        };
+
+        // 6. Eliminación de Tarea
+        window.deleteTask = async (taskId) => {
+            if (!window.tasksCollectionRef) return;
+
+            // Use a custom confirmation modal instead of alert/confirm
+            const confirmation = confirm("¿Estás seguro de que quieres eliminar esta tarea?");
+            if (!confirmation) return;
+
+            try {
+                const taskDocRef = window.doc(window.db, `artifacts/${appId}/users/${window.userId}/tasks`, taskId);
+                await window.deleteDoc(taskDocRef);
+                window.displayStatus("Tarea eliminada.");
+            } catch (error) {
+                console.error("Error al eliminar tarea:", error);
+                window.displayStatus("Error al eliminar la tarea.", true);
+            }
+        };
+        
+        // 7. Display User ID
+        window.displayUserId = () => {
+            const userIdEl = document.getElementById('user-id-display');
+            if(userIdEl) {
+                userIdEl.textContent = `ID de Usuario: ${window.userId}`;
+            }
+        };
+
+
+        document.addEventListener('DOMContentLoaded', () => {
+            // Inicializa íconos y transiciones de sección
+            lucide.createIcons();
+
+            document.querySelectorAll('.main-menu .nav-button').forEach(button => {
+                button.addEventListener('click', function (e) {
+                    e.preventDefault();
+                    const href = this.getAttribute('href');
+                    const targetId = href.substring(1);
+                    switchSection(targetId);
+                    history.pushState(null, "", `#${targetId}`);
+                });
+            });
+
+            // Lógica para manejar la navegación con URL hash
+            const initialHash = window.location.hash.substring(1) || 'home';
+            switchSection(initialHash);
+
+            window.addEventListener('popstate', () => {
+                const hash = window.location.hash.substring(1) || 'home';
+                switchSection(hash);
+            });
+
+            // Inicializa FODA
+            renderFODA();
+            
+            // AÑADIR LISTENER DE CLIC GLOBAL AL BODY PARA EL CONFETI
+            document.body.addEventListener('click', launchConfetti);
+            
+            // Asignar listener de Enter para agregar tarea
+            document.getElementById('new-task-text')?.addEventListener('keypress', function(e) {
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    window.addTask();
+                }
+            });
+            document.getElementById('add-task-btn')?.addEventListener('click', window.addTask);
+
+        });
+
+    </script>
+</head>
+<body>
+
+    <!-- CUSTOM STATUS MODAL -->
+    <div id="status-modal" class="custom-modal hidden">
+        <p id="status-message"></p>
+    </div>
+
+    <div class="page-container">
+
+        <!-- HEADER -->
+        <header>
+            <div class="header-content">
+                <div class="header-title-wrapper">
+                    <div class="text-3xl font-extrabold flex items-center justify-center space-x-2 text-rb-accent">
+                        <i data-lucide="bar-chart-3" class="w-8 h-8"></i>
+                        <span>K.S. ADMINISTRACIÓN & INNOVACIÓN</span>
+                    </div>
+                    <div class="text-lg font-medium text-text-soft">Keisy Shaiel López Coronel | Portafolio Profesional</div>
+                </div>
+
+                <!-- MENU DE NAVEGACIÓN -->
+                <nav class="main-menu">
+                    <a href="#home" class="nav-button active">
+                        <i data-lucide="home" class="w-4 h-4 mr-1 inline-block"></i> Inicio
+                    </a>
+                    <a href="#about" class="nav-button">
+                        <i data-lucide="user" class="w-4 h-4 mr-1 inline-block"></i> Perfil
+                    </a>
+                    <a href="#projects" class="nav-button">
+                        <i data-lucide="gantt-chart" class="w-4 h-4 mr-1 inline-block"></i> Proyectos
+                    </a>
+                    <a href="#strategy" class="nav-button">
+                        <i data-lucide="award" class="w-4 h-4 mr-1 inline-block"></i> Habilidades
+                    </a>
+                    <a href="#foda-tool" class="nav-button">
+                        <i data-lucide="layout-grid" class="w-4 h-4 mr-1 inline-block"></i> Análisis FODA
+                    </a>
+                    <!-- NUEVO BOTÓN PARA LA APP DE TAREAS -->
+                    <a href="#todo-app" class="nav-button">
+                        <i data-lucide="clipboard-list" class="w-4 h-4 mr-1 inline-block"></i> Tareas y Prod.
+                    </a>
+                    <a href="#contact" class="nav-button">
+                        <i data-lucide="mail" class="w-4 h-4 mr-1 inline-block"></i> Contacto
+                    </a>
+                </nav>
+            </div>
+        </header>
+
+        <!-- AREA DE CONTENIDO PRINCIPAL -->
+        <div class="content-area">
+            <main class="main-content-wrapper">
+
+                <!-- SECCIÓN 1: INICIO -->
+                <section id="home" class="content-section active">
+                    <div class="profile-hero">
+                        <div class="profile-hero-content">
+                            <!-- Icono de Perfil -->
+                            <div class="flex-shrink-0 w-24 h-24 rounded-full bg-rb-accent-blue flex items-center justify-center text-white border-4 border-rb-accent shadow-lg mb-4">
+                                <i data-lucide="briefcase-business" class="w-12 h-12"></i>
+                            </div>
+
+                            <!-- Título y Resumen -->
+                            <div class="text-center">
+                                <h1 class="text-4xl font-extrabold text-text-dark mb-1">¡Hola! Soy Keisy Shaiel López Coronel.</h1>
+                                <p class="text-xl text-rb-accent font-semibold mb-2">Lic. en Administración y Negocios | Innovación Estratégica</p>
+                                <p class="text-text-dark italic text-lg">"Liderando la Transformación Digital de Negocios: Convirtiendo "insights" de mercado en estrategias de crecimiento sostenibles."</p>
+                            </div>
+                        </div>
+
+                        <div class="mt-8 text-center">
+                            <a href="#projects" class="inline-block bg-rb-accent text-text-dark font-bold py-3 px-8 rounded-full shadow-xl hover:opacity-90 transition duration-300 nav-button">
+                                VER PROYECTOS DESTACADOS <i data-lucide="chevron-right" class="w-5 h-5 inline-block ml-2"></i>
+                            </a>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SECCIÓN 2: PERFIL -->
+                <section id="about" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">Mi Historia Profesional Detallada</h2>
+
+                    <div class="text-lg space-y-4 text-text-soft">
+                        <p>Como Licenciada en Administración de Empresas e Innovación de Negocios, me especializo en la identificación de oportunidades de mercado, la planificación estratégica y la optimización de procesos operativos. Mi enfoque principal es utilizar el análisis de datos (Business Intelligence) para impulsar decisiones que generan un crecimiento medible y sostenible.</p>
+                        <p>A lo largo de mi carrera, he desarrollado una fuerte competencia en la gestión de proyectos multifuncionales, liderando equipos para implementar soluciones tecnológicas que mejoran la eficiencia. Creo firmemente que la innovación debe estar ligada a la rentabilidad.</p>
+                        <p class="font-bold text-rb-accent">Mi compromiso es transformar desafíos complejos en estrategias empresariales claras y ejecutables.</p>
+                    </div>
+
+                    <div class="mt-8">
+                        <h3 class="text-3xl font-bold text-text-dark mb-4 border-b border-pastel-accent-blue pb-2">Educación y Certificaciones</h3>
+                        <ul class="list-disc list-inside space-y-2 text-text-soft">
+                            <li>**Licenciatura en Administración e Innovación de Negocios** (2018-2022) - Universidad Nacional Autónoma de México.</li>
+                            <li>**Certificación Profesional en Power BI & Análisis de Datos** - Microsoft.</li>
+                            <li>**Especialización en Gestión de Proyectos Ágiles (SCRUM)** - Project Management Institute (PMI).</li>
+                        </ul>
+                    </div>
+                </section>
+
+                <!-- SECCIÓN 3: PROYECTOS -->
+                <section id="projects" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">Proyectos Destacados (KPIs de Éxito)</h2>
+
+                    <div class="grid md:grid-cols-2 gap-6">
+
+                        <!-- Proyecto 1: Plataforma BI -->
+                        <div class="p-6 rounded-xl bg-bg-light-cream shadow-md border border-pastel-accent-blue hover:shadow-lg transition duration-300">
+                            <h3 class="text-2xl font-bold text-rb-accent flex items-center mb-2">
+                                <i data-lucide="layout-dashboard" class="w-6 h-6 mr-3"></i> Plataforma de Business Intelligence (BI)
+                            </h3>
+                            <p class="text-text-soft mb-3 font-medium">Objetivo: Reducir el tiempo de generación de reportes mensuales de 5 días a 1 día.</p>
+                            <p class="text-sm text-text-dark">Diseñé e implementé un dashboard interactivo en Power BI que consolidó datos de ventas, inventario y mercadotecnia. Esto permitió a la gerencia tomar decisiones en tiempo real, resultando en una **mejora del 15% en la eficiencia operativa** del equipo comercial.</p>
+                            <span class="inline-block mt-3 px-3 py-1 text-xs font-semibold rounded-full bg-pastel-accent-pink/30 text-text-dark">Business Intelligence</span>
+                            <span class="inline-block mt-3 ml-2 px-3 py-1 text-xs font-semibold rounded-full bg-pastel-accent-blue/30 text-text-dark">Power BI</span>
+                        </div>
+
+                        <!-- Proyecto 2: Optimización de Inventario -->
+                        <div class="p-6 rounded-xl bg-bg-light-cream shadow-md border border-pastel-accent-blue hover:shadow-lg transition duration-300">
+                            <h3 class="text-2xl font-bold text-rb-accent flex items-center mb-2">
+                                <i data-lucide="box" class="w-6 h-6 mr-3"></i> Optimización de Inventario y Demanda
+                            </h3>
+                            <p class="text-text-soft mb-3 font-medium">Objetivo: Aumentar la precisión del pronóstico de demanda y reducir costos de almacenamiento.</p>
+                            <p class="text-sm text-text-dark">Desarrollé un modelo en Excel utilizando código VBA y pronósticos de series de tiempo para optimizar los puntos de reorden y las cantidades de seguridad. La precisión del pronóstico alcanzó el 85%, llevando a una **reducción del 20% en costos de almacenamiento**.</p>
+                            <span class="inline-block mt-3 px-3 py-1 text-xs font-semibold rounded-full bg-pastel-accent-pink/30 text-text-dark">Finanzas/Supply Chain</span>
+                            <span class="inline-block mt-3 ml-2 px-3 py-1 text-xs font-semibold rounded-full bg-pastel-accent-blue/30 text-text-dark">Modelado Excel</span>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SECCIÓN 4: HABILIDADES (Anteriormente Estrategia) -->
+                <section id="strategy" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">Habilidades Clave y Competencias</h2>
+
+                    <p class="text-lg text-text-soft mb-8">Mis habilidades se centran en la intersección de la administración, la analítica y la tecnología, permitiendo una ejecución estratégica de alto impacto.</p>
+
+                    <div class="grid md:grid-cols-3 gap-6">
+
+                        <!-- Habilidad 1: Análisis Estratégico -->
+                        <div class="skill-card">
+                            <i data-lucide="trending-up" class="w-8 h-8 text-rb-accent mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Análisis Estratégico</h3>
+                            <p class="text-text-soft text-sm">Desarrollo de planes de negocio, identificación de nichos de mercado y creación de estrategias de expansión.</p>
+                        </div>
+
+                        <!-- Habilidad 2: Gestión de Proyectos -->
+                        <div class="skill-card">
+                            <i data-lucide="check-circle" class="w-8 h-8 text-rb-accent mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Gestión de Proyectos Ágiles</h3>
+                            <p class="text-text-soft text-sm">Liderazgo de equipos bajo metodologías SCRUM, asegurando la entrega de valor en ciclos cortos y la gestión de riesgos.</p>
+                        </div>
+
+                        <!-- Habilidad 3: Finanzas y Proyecciones -->
+                        <div class="skill-card">
+                            <i data-lucide="bar-chart-2" class="w-8 h-8 text-rb-accent mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Modelado y Proyecciones Financieras</h3>
+                            <p class="text-text-soft text-sm">Creación de proyecciones a 3 y 5 años, análisis de rentabilidad (P&L) y optimización de flujo de caja utilizando Excel.</p>
+                        </div>
+
+                        <!-- Habilidad 4: Liderazgo y Equipos -->
+                        <div class="skill-card">
+                            <i data-lucide="users" class="w-8 h-8 text-rb-accent-blue mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Liderazgo y Mentoría de Equipos</h3>
+                            <p class="text-text-soft text-sm">Desarrollo de talento, fomento de la cultura de innovación y comunicación efectiva en entornos dinámicos.</p>
+                        </div>
+
+                        <!-- Habilidad 5: Marketing Digital -->
+                        <div class="skill-card">
+                            <i data-lucide="megaphone" class="w-8 h-8 text-rb-accent-blue mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Marketing Digital Avanzado</h3>
+                            <p class="text-text-soft text-sm">Optimización de campañas SEM/SEO, análisis de embudos de conversión y maximización del Retorno de Inversión (ROI).</p>
+                        </div>
+
+                        <!-- Habilidad 6: Automatización -->
+                        <div class="skill-card">
+                            <i data-lucide="zap" class="w-8 h-8 text-rb-accent-blue mb-3"></i>
+                            <h3 class="text-xl font-bold text-text-dark">Automatización de Procesos (RPA)</h3>
+                            <p class="text-text-soft text-sm">Implementación de herramientas de automatización para reducir tareas repetitivas y liberar recursos valiosos del equipo.</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- SECCIÓN 5: HERRAMIENTA FODA -->
+                <section id="foda-tool" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">Herramienta de Análisis FODA</h2>
+
+                    <p class="text-lg text-text-soft mb-6">Esta plataforma simula una de las herramientas de planificación estratégica más esenciales. Evalúa los factores internos (Fortalezas y Debilidades) y externos (Oportunidades y Amenazas) para la toma de decisiones.</p>
+
+                    <div class="foda-grid">
+                        <!-- FORTALEZAS -->
+                        <div class="foda-box foda-fortalezas bg-foda-f/50 border border-pink-300 p-6 rounded-xl shadow-md">
+                            <h3 class="foda-title text-pink-700 flex items-center text-2xl font-bold mb-4">
+                                <i data-lucide="chevrons-up" class="w-6 h-6 mr-2"></i> Fortalezas (F)
+                            </h3>
+                            <ul id="foda-fortalezas-list" class="list-none p-0 mb-4 text-text-dark space-y-2">
+                                <!-- Lista se llena con JS -->
+                            </ul>
+                            <div class="flex space-x-2">
+                                <input type="text" id="foda-input-fortalezas" placeholder="Añadir fortaleza..." class="flex-grow p-2 rounded-lg text-sm border border-pink-200 focus:border-pink-500 focus:ring-pink-500">
+                                <button onclick="addItem('fortalezas')" class="bg-pink-400 text-white p-2 rounded-lg hover:bg-pink-500 transition shadow-md">
+                                    <i data-lucide="plus" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- OPORTUNIDADES -->
+                        <div class="foda-box foda-oportunidades bg-foda-o/50 border border-blue-300 p-6 rounded-xl shadow-md">
+                            <h3 class="foda-title text-blue-700 flex items-center text-2xl font-bold mb-4">
+                                <i data-lucide="external-link" class="w-6 h-6 mr-2"></i> Oportunidades (O)
+                            </h3>
+                            <ul id="foda-oportunidades-list" class="list-none p-0 mb-4 text-text-dark space-y-2">
+                                <!-- Lista se llena con JS -->
+                            </ul>
+                            <div class="flex space-x-2">
+                                <input type="text" id="foda-input-oportunidades" placeholder="Añadir oportunidad..." class="flex-grow p-2 rounded-lg text-sm border border-blue-200 focus:border-blue-500 focus:ring-blue-500">
+                                <button onclick="addItem('oportunidades')" class="bg-blue-400 text-white p-2 rounded-lg hover:bg-blue-500 transition shadow-md">
+                                    <i data-lucide="plus" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- DEBILIDADES -->
+                        <div class="foda-box foda-debilidades bg-foda-d/50 border border-yellow-300 p-6 rounded-xl shadow-md">
+                            <h3 class="foda-title text-yellow-700 flex items-center text-2xl font-bold mb-4">
+                                <i data-lucide="minus-circle" class="w-6 h-6 mr-2"></i> Debilidades (D)
+                            </h3>
+                            <ul id="foda-debilidades-list" class="list-none p-0 mb-4 text-text-dark space-y-2">
+                                <!-- Lista se llena con JS -->
+                            </ul>
+                            <div class="flex space-x-2">
+                                <input type="text" id="foda-input-debilidades" placeholder="Añadir debilidad..." class="flex-grow p-2 rounded-lg text-sm border border-yellow-200 focus:border-yellow-500 focus:ring-yellow-500">
+                                <button onclick="addItem('debilidades')" class="bg-yellow-400 text-white p-2 rounded-lg hover:bg-yellow-500 transition shadow-md">
+                                    <i data-lucide="plus" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- AMENAZAS -->
+                        <div class="foda-box foda-amenazas bg-foda-a/50 border border-gray-300 p-6 rounded-xl shadow-md">
+                            <h3 class="foda-title text-gray-700 flex items-center text-2xl font-bold mb-4">
+                                <i data-lucide="alert-triangle" class="w-6 h-6 mr-2"></i> Amenazas (A)
+                            </h3>
+                            <ul id="foda-amenazas-list" class="list-none p-0 mb-4 text-text-dark space-y-2">
+                                <!-- Lista se llena con JS -->
+                            </ul>
+                            <div class="flex space-x-2">
+                                <input type="text" id="foda-input-amenazas" placeholder="Añadir amenaza..." class="flex-grow p-2 rounded-lg text-sm border border-gray-200 focus:border-gray-500 focus:ring-gray-500">
+                                <button onclick="addItem('amenazas')" class="bg-gray-400 text-white p-2 rounded-lg hover:bg-gray-500 transition shadow-md">
+                                    <i data-lucide="plus" class="w-4 h-4"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                    </div>
+
+                    <!-- SECCIÓN DEL GRÁFICO FODA -->
+                    <div id="foda-chart-section" class="mt-8">
+                        <h3 class="text-3xl font-bold text-text-dark mb-4 border-b border-rb-accent pb-2">Resultados del Análisis FODA</h3>
+
+                        <div id="foda-chart-container" class="relative">
+                            <canvas id="foda-chart"></canvas>
+                        </div>
+
+                        <div class="text-center mt-6">
+                            <button onclick="downloadFODAGraph()" class="inline-block bg-rb-accent text-text-dark font-bold py-3 px-8 rounded-full shadow-xl hover:opacity-90 transition duration-300">
+                                DESCARGAR GRÁFICO JPG <i data-lucide="download" class="w-5 h-5 inline-block ml-2"></i>
+                            </button>
+                        </div>
+                    </div>
+                </section>
+                
+                <!-- NUEVA SECCIÓN 6: APP DE TAREAS (TODO LIST) -->
+                <section id="todo-app" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">App de Tareas - Prueba de Productividad</h2>
+
+                    <p class="text-lg text-text-soft mb-8">Demostración de habilidades de gestión de datos y desarrollo de aplicaciones, con almacenamiento persistente usando **Firebase Firestore**.</p>
+                    
+                    <div class="todo-container">
+                        <header class="text-center mb-6">
+                            <h1 class="title-font text-4xl text-rb-accent mb-1">Tu Agenda Inteligente</h1>
+                            <p class="subtitle-font text-xl text-text-soft mb-4">Administración en tiempo real</p>
+                            <div id="user-id-display" class="text-xs text-gray-500 mb-2 p-1 bg-gray-100 rounded-md">ID de Usuario: Cargando...</div>
+                        </header>
+
+                        <!-- FORMULARIO DE INGRESO DE TAREA -->
+                        <div class="flex flex-col md:flex-row space-y-3 md:space-y-0 md:space-x-2 mb-6">
+                            <input type="text" id="new-task-text" placeholder="Nueva tarea: Planificar reunión..." class="flex-grow p-3 border border-pastel-accent-blue rounded-xl focus:ring-rb-accent-blue focus:border-rb-accent-blue shadow-md text-text-dark">
+                            
+                            <select id="new-task-priority" class="p-3 border border-pastel-accent-blue rounded-xl shadow-md text-text-dark w-full md:w-32">
+                                <option value="low">Prioridad Baja</option>
+                                <option value="medium" selected>Prioridad Media</option>
+                                <option value="high">Prioridad Alta</option>
+                            </select>
+                            
+                            <button id="add-task-btn" class="bg-rb-accent text-text-dark font-bold p-3 rounded-xl shadow-lg hover:bg-rb-accent-blue hover:text-white transition w-full md:w-auto flex items-center justify-center">
+                                <i data-lucide="plus" class="w-5 h-5 mr-1"></i> Agregar
+                            </button>
+                        </div>
+
+                        <!-- CONTADOR DE PENDIENTES -->
+                        <div class="mb-4 flex justify-between items-center border-b pb-2 border-gray-200">
+                            <h3 class="text-xl font-semibold text-text-dark">Tareas Pendientes</h3>
+                            <span class="text-2xl font-bold text-rb-accent-blue" id="pending-count">0</span>
+                        </div>
+
+                        <!-- LISTA DE TAREAS -->
+                        <ul id="tasks-list" class="list-none p-0 space-y-3 min-h-[100px]">
+                            <!-- Las tareas se inyectan aquí con JavaScript -->
+                            <li class="p-4 text-center text-text-soft">Cargando tareas...</li>
+                        </ul>
+                    </div>
+                </section>
+
+
+                <!-- SECCIÓN 7: CONTACTO -->
+                <section id="contact" class="content-section">
+                    <h2 class="text-4xl font-extrabold text-text-dark mb-6 border-b border-rb-accent pb-2">Conéctate Conmigo</h2>
+
+                    <p class="text-lg text-text-soft mb-8">Si tienes una oportunidad de colaboración, una pregunta sobre mi experiencia o simplemente quieres saludar, envíame un mensaje.</p>
+
+                    <form class="space-y-6">
+                        <div>
+                            <label for="name" class="block text-sm font-medium text-text-dark mb-1">Nombre</label>
+                            <input type="text" id="name" class="w-full p-3 bg-bg-light-cream border border-pastel-accent-blue rounded-lg text-text-dark focus:ring-rb-accent focus:border-rb-accent" placeholder="Su nombre">
+                        </div>
+                        <div>
+                            <label for="email" class="block text-sm font-medium text-text-dark mb-1">Correo Electrónico</label>
+                            <input type="email" id="email" class="w-full p-3 bg-bg-light-cream border border-pastel-accent-blue rounded-lg text-text-dark focus:ring-rb-accent focus:border-rb-accent" placeholder="ejemplo@correo.com">
+                        </div>
+                        <div>
+                            <label for="message" class="block text-sm font-medium text-text-dark mb-1">Mensaje</label>
+                            <textarea id="message" rows="4" class="w-full p-3 bg-bg-light-cream border border-pastel-accent-blue rounded-lg text-text-dark focus:ring-rb-accent focus:border-rb-accent" placeholder="Su consulta..."></textarea>
+                        </div>
+
+                        <button type="submit" class="w-full bg-rb-accent text-text-dark font-bold py-3 rounded-full hover:opacity-90 transition duration-300 shadow-xl">
+                            Enviar Mensaje <i data-lucide="send" class="w-4 h-4 inline-block ml-2"></i>
+                        </button>
+                    </form>
+                </section>
+
+            </main>
+        </div>
+
+        <!-- FOOTER -->
+        <footer class="text-center text-sm text-text-soft py-6 mt-8 border-t border-pastel-accent-blue">
+            <div class="mb-2 space-x-4">
+                <a href="#" target="_blank" title="LinkedIn" class="text-text-soft hover:text-rb-accent transition"><i data-lucide="linkedin" class="w-5 h-5 inline-block"></i></a>
+                <a href="#" target="_blank" title="GitHub" class="text-text-soft hover:text-rb-accent transition"><i data-lucide="github" class="w-5 h-5 inline-block"></i></a>
+                <a href="mailto:keisy@example.com" title="Correo Electrónico" class="text-text-soft hover:text-rb-accent transition"><i data-lucide="mail" class="w-5 h-5 inline-block"></i></a>
+            </div>
+            <p>&copy; 2024 Keisy Shaiel López Coronel. Portafolio de Administración e Innovación.</p>
+        </footer>
+
+    </div>
+
+</body>
+</html>
